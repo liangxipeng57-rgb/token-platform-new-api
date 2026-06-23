@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 
@@ -113,20 +114,57 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 	if seconds <= 0 {
 		seconds = 4
 	}
+	if !isJojoKeyVideoModel(info.OriginModelName) {
+		size := req.Size
+		if size == "" {
+			size = "720x1280"
+		}
+		ratios := map[string]float64{"seconds": float64(seconds), "size": 1}
+		if size == "1792x1024" || size == "1024x1792" {
+			ratios["size"] = 1.666667
+		}
+		return ratios
+	}
 
-	size := req.Size
+	size := req.Resolution
 	if size == "" {
-		size = "720x1280"
+		size = req.Size
+	}
+	if size == "" {
+		size = "720p"
 	}
 
 	ratios := map[string]float64{
-		"seconds": float64(seconds),
-		"size":    1,
+		"seconds":    float64(seconds),
+		"resolution": videoResolutionRatio(size),
 	}
-	if size == "1792x1024" || size == "1024x1792" {
-		ratios["size"] = 1.666667
+	if req.GenerateAudio {
+		ratios["audio"] = envRatio("JOJOKEY_VIDEO_AUDIO_RATIO", 1)
 	}
 	return ratios
+}
+
+func isJojoKeyVideoModel(name string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), "video-")
+}
+
+func videoResolutionRatio(size string) float64 {
+	switch strings.ToLower(strings.TrimSpace(size)) {
+	case "480p":
+		return envRatio("JOJOKEY_VIDEO_480P_RATIO", 1)
+	case "1080p", "1792x1024", "1024x1792":
+		return envRatio("JOJOKEY_VIDEO_1080P_RATIO", 1)
+	default:
+		return envRatio("JOJOKEY_VIDEO_720P_RATIO", 1)
+	}
+}
+
+func envRatio(name string, fallback float64) float64 {
+	value, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(name)), 64)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
@@ -302,10 +340,10 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 		taskResult.Status = model.TaskStatusQueued
 	case "processing", "in_progress":
 		taskResult.Status = model.TaskStatusInProgress
-	case "completed":
+	case "completed", "succeeded":
 		taskResult.Status = model.TaskStatusSuccess
 		// Url intentionally left empty — the caller constructs the proxy URL using the public task ID
-	case "failed", "cancelled":
+	case "failed", "cancelled", "expired":
 		taskResult.Status = model.TaskStatusFailure
 		if resTask.Error != nil {
 			taskResult.Reason = resTask.Error.Message
@@ -324,8 +362,13 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	data := task.Data
 	var err error
+	data, _ = sjson.DeleteBytes(data, "held_usd")
+	data, _ = sjson.DeleteBytes(data, "cost_usd")
 	if data, err = sjson.SetBytes(data, "id", task.TaskID); err != nil {
 		return nil, errors.Wrap(err, "set id failed")
+	}
+	if data, err = sjson.SetBytes(data, "task_id", task.TaskID); err != nil {
+		return nil, errors.Wrap(err, "set task_id failed")
 	}
 	return data, nil
 }

@@ -608,16 +608,30 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	originUser, err := model.GetUserById(updatedUser.Id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	// One API's administrator password-reset request only contains id and
+	// password. Preserve the existing profile fields for that legacy contract.
+	if updatedUser.Username == "" {
+		updatedUser.Username = originUser.Username
+	}
+	if updatedUser.DisplayName == "" {
+		updatedUser.DisplayName = originUser.DisplayName
+	}
+	if updatedUser.Group == "" {
+		updatedUser.Group = originUser.Group
+	}
+	if updatedUser.Role == 0 {
+		updatedUser.Role = originUser.Role
+	}
 	if updatedUser.Password == "" {
 		updatedUser.Password = "$I_LOVE_U" // make Validator happy :)
 	}
 	if err := common.Validate.Struct(&updatedUser); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
-		return
-	}
-	originUser, err := model.GetUserById(updatedUser.Id, false)
-	if err != nil {
-		common.ApiError(c, err)
 		return
 	}
 	myRole := c.GetInt("role")
@@ -888,6 +902,9 @@ func CreateUser(c *gin.Context) {
 	}
 	if user.DisplayName == "" {
 		user.DisplayName = user.Username
+	}
+	if user.Role == 0 {
+		user.Role = common.RoleCommonUser
 	}
 	myRole := c.GetInt("role")
 	if user.Role >= myRole {

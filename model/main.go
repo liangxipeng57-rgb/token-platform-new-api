@@ -295,6 +295,7 @@ func migrateDB() error {
 		&UserOAuthBinding{},
 		&PerfMetric{},
 		&SystemTask{},
+		&MediaAsset{},
 	)
 	if err != nil {
 		return err
@@ -308,7 +309,7 @@ func migrateDB() error {
 			return err
 		}
 	}
-	return nil
+	return migrateLegacyOneAPITokenFields()
 }
 
 func migrateDBFast() error {
@@ -345,6 +346,7 @@ func migrateDBFast() error {
 		{&UserOAuthBinding{}, "UserOAuthBinding"},
 		{&PerfMetric{}, "PerfMetric"},
 		{&SystemTask{}, "SystemTask"},
+		{&MediaAsset{}, "MediaAsset"},
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))
@@ -378,7 +380,32 @@ func migrateDBFast() error {
 			return err
 		}
 	}
+	if err := migrateLegacyOneAPITokenFields(); err != nil {
+		return err
+	}
 	common.SysLog("database migrated")
+	return nil
+}
+
+// migrateLegacyOneAPITokenFields preserves model and IP restrictions when an
+// existing One API database is opened by New API. It is intentionally
+// idempotent so every startup can safely verify the compatibility mapping.
+func migrateLegacyOneAPITokenFields() error {
+	if !DB.Migrator().HasTable("tokens") ||
+		!DB.Migrator().HasColumn("tokens", "models") ||
+		!DB.Migrator().HasColumn("tokens", "subnet") {
+		return nil
+	}
+	if err := DB.Exec(`UPDATE tokens
+		SET model_limits = models, model_limits_enabled = TRUE
+		WHERE COALESCE(model_limits, '') = '' AND COALESCE(models, '') <> ''`).Error; err != nil {
+		return fmt.Errorf("failed to migrate legacy token model limits: %w", err)
+	}
+	if err := DB.Exec(`UPDATE tokens
+		SET allow_ips = subnet
+		WHERE COALESCE(allow_ips, '') = '' AND COALESCE(subnet, '') <> ''`).Error; err != nil {
+		return fmt.Errorf("failed to migrate legacy token IP limits: %w", err)
+	}
 	return nil
 }
 

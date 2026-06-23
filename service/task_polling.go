@@ -392,7 +392,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
 	}
 
-	task.Data = redactVideoResponseBody(responseBody)
+	task.Data, task.PrivateData.UpstreamCostUSD = redactVideoResponseBody(responseBody, task.PrivateData.UpstreamCostUSD)
 
 	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
 
@@ -501,11 +501,21 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	return nil
 }
 
-func redactVideoResponseBody(body []byte) []byte {
+func redactVideoResponseBody(body []byte, existingCost string) ([]byte, string) {
 	var m map[string]any
 	if err := common.Unmarshal(body, &m); err != nil {
-		return body
+		return body, existingCost
 	}
+	cost := existingCost
+	if cost == "" {
+		for _, key := range []string{"held_usd", "cost_usd"} {
+			if value, ok := m[key]; ok {
+				cost = fmt.Sprint(value)
+				break
+			}
+		}
+	}
+	scrubVideoPrivateFields(m, &cost)
 	resp, _ := m["response"].(map[string]any)
 	if resp != nil {
 		delete(resp, "bytesBase64Encoded")
@@ -522,9 +532,32 @@ func redactVideoResponseBody(body []byte) []byte {
 	}
 	b, err := common.Marshal(m)
 	if err != nil {
-		return body
+		return body, cost
 	}
-	return b
+	return b, cost
+}
+
+func scrubVideoPrivateFields(value any, cost *string) {
+	switch item := value.(type) {
+	case []any:
+		for _, child := range item {
+			scrubVideoPrivateFields(child, cost)
+		}
+	case map[string]any:
+		for key, child := range item {
+			switch strings.ToLower(key) {
+			case "held_usd", "cost_usd":
+				if *cost == "" {
+					*cost = fmt.Sprint(child)
+				}
+				delete(item, key)
+			case "upstream_task_id", "api_key", "channel_key":
+				delete(item, key)
+			default:
+				scrubVideoPrivateFields(child, cost)
+			}
+		}
+	}
 }
 
 func truncateBase64(s string) string {

@@ -690,6 +690,9 @@ type TaskSubmitReq struct {
 	Images         []string               `json:"images,omitempty"`
 	Size           string                 `json:"size,omitempty"`
 	Duration       int                    `json:"duration,omitempty"`
+	Resolution     string                 `json:"resolution,omitempty"`
+	Ratio          string                 `json:"ratio,omitempty"`
+	GenerateAudio  bool                   `json:"generate_audio,omitempty"`
 	Seconds        string                 `json:"seconds,omitempty"`
 	InputReference string                 `json:"input_reference,omitempty"`
 	Metadata       map[string]interface{} `json:"metadata,omitempty"`

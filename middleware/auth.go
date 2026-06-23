@@ -95,12 +95,11 @@ func authHelper(c *gin.Context, minRole int) {
 	// get header New-Api-User
 	apiUserIdStr := c.Request.Header.Get("New-Api-User")
 	if apiUserIdStr == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"message": common.TranslateMessage(c, i18n.MsgAuthUserIdNotProvided),
-		})
-		c.Abort()
-		return
+		// Legacy One API clients authenticate management requests with either
+		// a user access token or a session cookie only. Both paths have already
+		// established the server-side user id, so deriving the missing header
+		// preserves that contract without weakening the mismatch check below.
+		apiUserIdStr = strconv.Itoa(id.(int))
 	}
 	apiUserId, err := strconv.Atoi(apiUserIdStr)
 	if err != nil {

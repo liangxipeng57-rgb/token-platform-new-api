@@ -108,7 +108,12 @@ func VideoProxy(c *gin.Context) {
 		}
 	case constant.ChannelTypeOpenAI, constant.ChannelTypeSora:
 		videoURL = fmt.Sprintf("%s/v1/videos/%s/content", baseURL, task.GetUpstreamTaskID())
-		req.Header.Set("Authorization", "Bearer "+channel.Key)
+		apiKey, keyErr := taskUpstreamKey(channel, task)
+		if keyErr != nil {
+			videoProxyError(c, http.StatusServiceUnavailable, "upstream_error", "Video channel has no available key")
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)
 		videoURL = task.GetResultURL()
@@ -164,11 +169,22 @@ func VideoProxy(c *gin.Context) {
 		}
 	}
 
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
+	c.Writer.Header().Set("Cache-Control", "private, max-age=300")
 	c.Writer.WriteHeader(resp.StatusCode)
 	if _, err = io.Copy(c.Writer, resp.Body); err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to stream video content: %s", err.Error()))
 	}
+}
+
+func taskUpstreamKey(channel *model.Channel, task *model.Task) (string, error) {
+	if key := strings.TrimSpace(task.PrivateData.Key); key != "" {
+		return key, nil
+	}
+	key, _, err := channel.GetNextEnabledKey()
+	if err != nil || strings.TrimSpace(key) == "" {
+		return "", fmt.Errorf("channel has no available key")
+	}
+	return key, nil
 }
 
 func writeVideoDataURL(c *gin.Context, dataURL string) error {
@@ -198,7 +214,7 @@ func writeVideoDataURL(c *gin.Context, dataURL string) error {
 	}
 
 	c.Writer.Header().Set("Content-Type", mimeType)
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
+	c.Writer.Header().Set("Cache-Control", "private, max-age=300")
 	c.Writer.WriteHeader(http.StatusOK)
 	_, err = c.Writer.Write(videoBytes)
 	return err

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -592,7 +593,7 @@ func RelayTask(c *gin.Context) {
 			PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
 		}
 		task.Quota = result.Quota
-		task.Data = result.TaskData
+		task.Data, task.PrivateData.UpstreamCostUSD = redactUpstreamTaskCost(result.TaskData)
 		task.Action = relayInfo.Action
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
@@ -602,6 +603,25 @@ func RelayTask(c *gin.Context) {
 	if taskErr != nil {
 		respondTaskError(c, taskErr)
 	}
+}
+
+func redactUpstreamTaskCost(data []byte) ([]byte, string) {
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return data, ""
+	}
+	var cost string
+	for _, key := range []string{"held_usd", "cost_usd"} {
+		if value, ok := payload[key]; ok {
+			cost = fmt.Sprint(value)
+			delete(payload, key)
+		}
+	}
+	clean, err := json.Marshal(payload)
+	if err != nil {
+		return data, cost
+	}
+	return clean, cost
 }
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
