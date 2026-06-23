@@ -4,6 +4,10 @@
 
 # New API
 
+> This branch contains the Token Platform gateway modifications. See
+> [TOKEN_PLATFORM_CHANGES.md](./TOKEN_PLATFORM_CHANGES.md) for the upstream
+> baseline, modification summary, build instructions, and AGPL source offer.
+
 🍥 **Next-Generation LLM Gateway and AI Asset Management System**
 
 <p align="center">
